@@ -455,6 +455,8 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
         <h3>Social Links</h3>
         <label class="field-label" for="setInstagram">Instagram Link</label>
         <input class="field-input" id="setInstagram" type="url" placeholder="https://instagram.com/rjbravo">
+        <label class="field-label" for="setWhatsapp">WhatsApp Number / Link</label>
+        <input class="field-input" id="setWhatsapp" type="text" placeholder="919999999999 ya https://wa.me/919999999999">
         <label class="field-label" for="setGmail">Gmail Address</label>
         <input class="field-input" id="setGmail" type="email" placeholder="name@gmail.com">
         <label class="field-label" for="setFacebook">Facebook Link</label>
@@ -525,6 +527,7 @@ var DEFAULT_SETTINGS = {
   shareLink: "",
   social: {
     instagram: "https://www.instagram.com/dj_rj_bravo_2019",
+    whatsapp: "",
     gmail: "",
     facebook: "https://www.facebook.com/share/1522sCMb5yN/",
     youtube: "https://youtube.com/@djrjofficiel3152?si=nJLiTVYt3tXNb4Rt"
@@ -629,6 +632,7 @@ function applyRemoteSettings(m) {
     shareLink: m.shareLink || "",
     social: {
       instagram: (m.social && m.social.instagram) || "",
+      whatsapp: (m.social && m.social.whatsapp) || "",
       gmail: (m.social && m.social.gmail) || "",
       facebook: (m.social && m.social.facebook) || "",
       youtube: (m.social && m.social.youtube) || ""
@@ -736,6 +740,7 @@ function getSettings() {
     shareLink: s.shareLink || "",
     social: {
       instagram: (s.social && s.social.instagram !== undefined) ? s.social.instagram : DEFAULT_SETTINGS.social.instagram,
+      whatsapp: (s.social && s.social.whatsapp !== undefined) ? s.social.whatsapp : "",
       gmail: (s.social && s.social.gmail !== undefined) ? s.social.gmail : "",
       facebook: (s.social && s.social.facebook !== undefined) ? s.social.facebook : DEFAULT_SETTINGS.social.facebook,
       youtube: (s.social && s.social.youtube !== undefined) ? s.social.youtube : DEFAULT_SETTINGS.social.youtube
@@ -834,14 +839,28 @@ function closeLogin() {
   if (err) err.hidden = true;
 }
 
+function normalizeWhatsapp(v) {
+  if (!v) return "";
+  var s = String(v).trim();
+  if (!s) return "";
+  if (s.indexOf("http://") === 0 || s.indexOf("https://") === 0) return s;
+  if (s.indexOf("wa.me/") === 0 || s.indexOf("api.whatsapp.com/") === 0) return "https://" + s;
+  var digits = s.replace(/[^0-9]/g, "");
+  while (digits.length > 10 && digits.charAt(0) === "0") digits = digits.slice(1);
+  if (!digits) return s;
+  return "https://wa.me/" + digits;
+}
+
 var SOCIAL_ICONS = {
   instagram: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="igGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#feda75"/><stop offset="0.25" stop-color="#fa7e1e"/><stop offset="0.5" stop-color="#d62976"/><stop offset="0.75" stop-color="#962fbf"/><stop offset="1" stop-color="#4f5bd5"/></linearGradient></defs><rect x="2" y="2" width="20" height="20" rx="5.5" fill="url(#igGrad)"/><rect x="5.6" y="5.6" width="12.8" height="12.8" rx="3.8" fill="none" stroke="#ffffff" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="#ffffff" stroke-width="1.8"/><circle cx="17" cy="7" r="1.2" fill="#ffffff"/></svg>',
+  whatsapp: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#25d366"/><path fill="#ffffff" d="M12 5.5c-3.6 0-6.5 2.9-6.5 6.5 0 1.2.3 2.3.9 3.3L5.5 18.5l3.3-.9c.9.5 2 .8 3.2.8 3.6 0 6.5-2.9 6.5-6.5S15.6 5.5 12 5.5zm0 11.9c-1 0-2-.3-2.8-.8l-.2-.1-1.9.5.5-1.9-.1-.2c-.6-.9-.9-1.9-.9-3 0-3 2.4-5.4 5.4-5.4s5.4 2.4 5.4 5.4-2.4 5.5-5.4 5.5zm3-4.1c-.2-.1-.9-.4-1-.5-.1 0-.2-.1-.3.1-.1.1-.4.5-.5.6-.1.1-.2.1-.3 0-.2-.1-.7-.3-1.3-.8-.5-.4-.8-.9-.9-1.1-.1-.2 0-.3.1-.4l.2-.3c.1-.1.1-.2 0-.3-.1-.1-.3-.7-.4-1-.1-.3-.2-.2-.3-.2h-.3c-.1 0-.3 0-.4.2-.1.2-.5.5-.5 1.2s.5 1.4.6 1.5c.1.1 1 1.6 2.5 2.2.4.2.6.3.9.3.2.1.5.1.7 0 .2-.1.9-.4 1-.8.1-.4.1-.7.1-.8 0-.1-.1-.1-.3-.2z"/></svg>',
   gmail: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="gmailClip"><rect x="2" y="5" width="20" height="14" rx="2"/></clipPath></defs><g clip-path="url(#gmailClip)"><rect x="2" y="5" width="20" height="14" fill="#ffffff"/><path fill="#fbbc04" d="M2 19 L12 13 L22 19 L22 19 L2 19 Z"/><path fill="#4285f4" d="M2 5 L12 13 L2 19 Z"/><path fill="#34a853" d="M22 5 L12 13 L22 19 Z"/><path fill="#ea4335" d="M2 5 L12 13 L22 5 L22 5 L2 5 Z"/><path fill="none" stroke="#dadce0" stroke-width="0.6" d="M3 5.5h18v13H3z"/></g></svg>',
   facebook: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1877f2"/><path fill="#ffffff" d="M13.5 21v-6.2h2.1l0.3-2.4h-2.4V10.9c0-0.7 0.3-1.2 1.2-1.2h1.3V7.5c-0.3 0-1.1-0.1-2-0.1-2 0-3.3 1.2-3.3 3.4v1.6H8.6v2.4h2.1V21z"/></svg>',
   youtube: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="4" fill="#ff0000"/><path fill="#ffffff" d="M10 9.2v5.6L15.5 12z"/></svg>'
 };
 function socialUrl(key, value) {
   if (!value) return "";
+  if (key === "whatsapp") return normalizeWhatsapp(value);
   if (key === "gmail") {
     if (value.indexOf("@") !== -1 && value.indexOf("http") !== 0) return "mailto:" + value;
     return value;
@@ -853,8 +872,8 @@ function renderSocial() {
   var settings = getSettings();
   var row = document.getElementById("socialRow");
   if (!row) return;
-  var order = ["instagram", "gmail", "facebook", "youtube"];
-  var names = { instagram: "Instagram", gmail: "Gmail", facebook: "Facebook", youtube: "YouTube" };
+  var order = ["instagram", "whatsapp", "gmail", "facebook", "youtube"];
+  var names = { instagram: "Instagram", whatsapp: "WhatsApp", gmail: "Gmail", facebook: "Facebook", youtube: "YouTube" };
   var html = "";
   order.forEach(function (key) {
     var val = settings.social[key];
@@ -994,6 +1013,7 @@ function renderSettingsForm() {
   setVal("setEventDate", s.eventDate);
   setVal("setShareLink", s.shareLink);
   setVal("setInstagram", s.social.instagram);
+  setVal("setWhatsapp", s.social.whatsapp);
   setVal("setGmail", s.social.gmail);
   setVal("setFacebook", s.social.facebook);
   setVal("setYoutube", s.social.youtube);
@@ -1307,6 +1327,7 @@ document.addEventListener("DOMContentLoaded", function () {
       shareLink: document.getElementById("setShareLink").value.trim(),
       social: {
         instagram: document.getElementById("setInstagram").value.trim(),
+        whatsapp: normalizeWhatsapp(document.getElementById("setWhatsapp").value.trim()),
         gmail: document.getElementById("setGmail").value.trim(),
         facebook: document.getElementById("setFacebook").value.trim(),
         youtube: document.getElementById("setYoutube").value.trim()
