@@ -1,22 +1,30 @@
-// RJ BRAVO, static version. Live sync over free public MQTT, localStorage is the offline fallback.
+// RJ BRAVO, standalone static version. Muse design, white notepad, Nunito.
+// Live sync over free public MQTT, localStorage is the offline fallback.
+// Admin PIN is never stored in plaintext. Only its SHA-256 hash is kept.
 var LS = {
   requests: "rjbravo_requests",
   shows: "rjbravo_shows",
   bookings: "rjbravo_bookings",
   settings: "rjbravo_settings",
-  pin: "rjbravo_pin",
+  pinHash: "rjbravo_pin_hash",
   lock: "rjbravo_lock",
   fails: "rjbravo_fails"
 };
-var DEFAULT_PIN = "235889";
+var DEFAULT_PIN_HASH = "96e2f44b7333c103dfc670c1489128f559dbe55475970bbab0e49e21c2e39c7f";
 var DEFAULT_SETTINGS = {
-  eventName: "RJ Bravo",
+  eventName: "Aaj ki Party",
   eventDate: "",
   shareLink: "",
-  social: { instagram: "", gmail: "", facebook: "", youtube: "" },
+  social: {
+    instagram: "https://www.instagram.com/dj_rj_bravo_2019",
+    gmail: "",
+    facebook: "https://www.facebook.com/share/1522sCMb5yN/",
+    youtube: "https://youtube.com/@djrjofficiel3152?si=nJLiTVYt3tXNb4Rt"
+  },
   waMsg: "Namaste, kal raat maza aaya? Ye rahi party ki videos. Instagram pe follow karo RJ Bravo.",
   waHotMsg: "Namaste, shaadi season aa raha hai, dates book ho rahi hain. Apni date lock karo, RJ Bravo."
 };
+var DEFAULT_SHOW = { id: "default-show-1", date: "2026-12-27", place: "Balesore", time: "04:12" };
 
 // Live sync over free public MQTT, HiveMQ broker, no account and no key.
 // Broker: wss://broker.hivemq.com:8884/mqtt
@@ -27,7 +35,6 @@ var MQTT_ROOT = "rjbravo-djbravo-sidhanta";
 var mqttClient = null;
 var mqttConnected = false;
 var mqttSeen = {};
-var mqttInitialDone = false;
 var mqttInitialTimer = null;
 
 function setSyncStatus(online) {
@@ -77,14 +84,10 @@ function upsertRequest(m) {
   for (var i = 0; i < list.length; i++) {
     if (list[i].id === item.id) {
       if (JSON.stringify(list[i]) === JSON.stringify(item)) return false;
-      list[i] = item;
-      writeJSON(LS.requests, list);
-      return true;
+      list[i] = item; writeJSON(LS.requests, list); return true;
     }
   }
-  list.push(item);
-  writeJSON(LS.requests, list);
-  return true;
+  list.push(item); writeJSON(LS.requests, list); return true;
 }
 function upsertShow(m) {
   if (!m.id) return false;
@@ -93,14 +96,10 @@ function upsertShow(m) {
   for (var i = 0; i < list.length; i++) {
     if (list[i].id === item.id) {
       if (JSON.stringify(list[i]) === JSON.stringify(item)) return false;
-      list[i] = item;
-      writeJSON(LS.shows, list);
-      return true;
+      list[i] = item; writeJSON(LS.shows, list); return true;
     }
   }
-  list.push(item);
-  writeJSON(LS.shows, list);
-  return true;
+  list.push(item); writeJSON(LS.shows, list); return true;
 }
 function upsertBooking(m) {
   var item = fromMqttBooking(m);
@@ -109,14 +108,10 @@ function upsertBooking(m) {
   for (var i = 0; i < list.length; i++) {
     if (list[i].id === item.id) {
       if (JSON.stringify(list[i]) === JSON.stringify(item)) return false;
-      list[i] = item;
-      writeJSON(LS.bookings, list);
-      return true;
+      list[i] = item; writeJSON(LS.bookings, list); return true;
     }
   }
-  list.push(item);
-  writeJSON(LS.bookings, list);
-  return true;
+  list.push(item); writeJSON(LS.bookings, list); return true;
 }
 function applyRemoteSettings(m) {
   if (!m || typeof m !== "object") return false;
@@ -135,8 +130,7 @@ function applyRemoteSettings(m) {
   };
   var old = JSON.stringify(getSettings());
   if (old === JSON.stringify(s)) return false;
-  writeJSON(LS.settings, s);
-  return true;
+  writeJSON(LS.settings, s); return true;
 }
 function handleMqttMessage(topic, payload) {
   var text = payload ? payload.toString() : "";
@@ -153,9 +147,7 @@ function handleMqttMessage(topic, payload) {
         var before = getRequests().length;
         writeJSON(LS.requests, getRequests().filter(function (r) { return r.id !== reqId; }));
         changed = getRequests().length !== before;
-      } else {
-        changed = upsertRequest(JSON.parse(text));
-      }
+      } else { changed = upsertRequest(JSON.parse(text)); }
     } else if (topic.indexOf(MQTT_ROOT + "/shows/") === 0) {
       var showId = topic.slice((MQTT_ROOT + "/shows/").length);
       mqttSeen["shows:" + showId] = true;
@@ -163,9 +155,7 @@ function handleMqttMessage(topic, payload) {
         var b2 = getShows().length;
         writeJSON(LS.shows, getShows().filter(function (sh) { return sh.id !== showId; }));
         changed = getShows().length !== b2;
-      } else {
-        changed = upsertShow(JSON.parse(text));
-      }
+      } else { changed = upsertShow(JSON.parse(text)); }
     } else if (topic.indexOf(MQTT_ROOT + "/bookings/") === 0) {
       var bookId = topic.slice((MQTT_ROOT + "/bookings/").length);
       mqttSeen["bookings:" + bookId] = true;
@@ -173,12 +163,8 @@ function handleMqttMessage(topic, payload) {
         var b3 = getBookings().length;
         writeJSON(LS.bookings, getBookings().filter(function (b) { return b.id !== bookId; }));
         changed = getBookings().length !== b3;
-      } else {
-        changed = upsertBooking(JSON.parse(text));
-      }
-    } else {
-      return;
-    }
+      } else { changed = upsertBooking(JSON.parse(text)); }
+    } else { return; }
   } catch (e) { return; }
   if (changed) rerenderFromSync();
 }
@@ -187,7 +173,6 @@ function publishLocalMissing() {
   getShows().forEach(function (sh) { if (!mqttSeen["shows:" + sh.id]) publishShow(sh); });
   getBookings().forEach(function (b) { if (!mqttSeen["bookings:" + b.id]) publishBooking(b); });
   if (!mqttSeen["settings"] && localStorage.getItem(LS.settings)) publishSettings();
-  mqttInitialDone = true;
 }
 function connectMqtt() {
   setSyncStatus(false);
@@ -195,18 +180,12 @@ function connectMqtt() {
   try {
     mqttClient = mqtt.connect(MQTT_URL, {
       clientId: "rjbravo-" + Math.random().toString(36).slice(2, 8),
-      clean: true,
-      reconnectPeriod: 5000,
-      connectTimeout: 10000
+      clean: true, reconnectPeriod: 5000, connectTimeout: 10000
     });
-  } catch (e) {
-    setSyncStatus(false);
-    return;
-  }
+  } catch (e) { setSyncStatus(false); return; }
   mqttClient.on("connect", function () {
     setSyncStatus(true);
     mqttSeen = {};
-    mqttInitialDone = false;
     try { mqttClient.subscribe(MQTT_ROOT + "/#", { qos: 1 }); } catch (e) {}
     if (mqttInitialTimer) clearTimeout(mqttInitialTimer);
     mqttInitialTimer = setTimeout(publishLocalMissing, 2000);
@@ -218,35 +197,51 @@ function connectMqtt() {
   mqttClient.on("message", function (topic, payload) { handleMqttMessage(topic, payload); });
 }
 
-
 function readJSON(key, fallback) {
-  try {
-    var v = localStorage.getItem(key);
-    return v ? JSON.parse(v) : fallback;
-  } catch (e) { return fallback; }
+  try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+  catch (e) { return fallback; }
 }
-function writeJSON(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+function writeJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
+function getPinHash() {
+  try { localStorage.removeItem("rjbravo_pin"); } catch (e) {}
+  return localStorage.getItem(LS.pinHash) || DEFAULT_PIN_HASH;
 }
-function getPin() { return localStorage.getItem(LS.pin) || DEFAULT_PIN; }
+async function sha256Hex(text) {
+  if (window.crypto && crypto.subtle) {
+    var buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+  }
+  var h = 0;
+  for (var i = 0; i < text.length; i++) { h = (h * 31 + text.charCodeAt(i)) >>> 0; }
+  return "fallback-" + h.toString(16);
+}
 function getSettings() {
-  var s = readJSON(LS.settings, {});
+  var s = readJSON(LS.settings, null);
+  if (!s) {
+    s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    writeJSON(LS.settings, s);
+    return s;
+  }
   return {
     eventName: s.eventName || DEFAULT_SETTINGS.eventName,
     eventDate: s.eventDate || "",
     shareLink: s.shareLink || "",
     social: {
-      instagram: (s.social && s.social.instagram) || "",
-      gmail: (s.social && s.social.gmail) || "",
-      facebook: (s.social && s.social.facebook) || "",
-      youtube: (s.social && s.social.youtube) || ""
+      instagram: (s.social && s.social.instagram !== undefined) ? s.social.instagram : DEFAULT_SETTINGS.social.instagram,
+      gmail: (s.social && s.social.gmail !== undefined) ? s.social.gmail : "",
+      facebook: (s.social && s.social.facebook !== undefined) ? s.social.facebook : DEFAULT_SETTINGS.social.facebook,
+      youtube: (s.social && s.social.youtube !== undefined) ? s.social.youtube : DEFAULT_SETTINGS.social.youtube
     },
     waMsg: s.waMsg || DEFAULT_SETTINGS.waMsg,
     waHotMsg: s.waHotMsg || DEFAULT_SETTINGS.waHotMsg
   };
 }
 function getRequests() { return readJSON(LS.requests, []); }
-function getShows() { return readJSON(LS.shows, []); }
+function getShows() {
+  var list = readJSON(LS.shows, null);
+  if (!list) { list = [JSON.parse(JSON.stringify(DEFAULT_SHOW))]; writeJSON(LS.shows, list); }
+  return list;
+}
 function getBookings() { return readJSON(LS.bookings, []); }
 function uid() { return "id" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function esc(s) {
@@ -258,18 +253,21 @@ function todayStr() {
   var d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
-function formatDate(iso) {
+function formatDateLong(iso) {
   if (!iso) return "";
-  var parts = iso.split("-");
-  if (parts.length !== 3) return iso;
-  return parts[2] + "/" + parts[1] + "/" + parts[0];
+  var d = new Date(iso + "T12:00:00");
+  if (isNaN(d.getTime())) return iso;
+  var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return days[d.getDay()] + ", " + d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
 }
+function formatDate(iso) { return formatDateLong(iso); }
 function formatTime(t) {
   if (!t) return "";
   var parts = t.split(":");
   var h = parseInt(parts[0], 10);
   var m = parts[1] || "00";
-  var ap = h >= 12 ? "PM" : "AM";
+  var ap = h >= 12 ? "pm" : "am";
   var hh = h % 12 || 12;
   return hh + ":" + m + " " + ap;
 }
@@ -280,14 +278,19 @@ function isPastShow(show) {
 
 var selectedFunction = "";
 var editingShowId = null;
+var queueFilter = "all";
+var showRefreshTimer = null;
 
 function showView(name) {
-  var views = ["home", "next-show", "login", "admin"];
-  views.forEach(function (v) {
+  ["home", "next-show", "admin"].forEach(function (v) {
     var el = document.getElementById("view-" + v);
     if (el) el.hidden = (v !== name);
   });
-  if (name === "next-show") renderShows();
+  if (showRefreshTimer) { clearInterval(showRefreshTimer); showRefreshTimer = null; }
+  if (name === "next-show") {
+    renderShows();
+    showRefreshTimer = setInterval(renderShows, 5000);
+  }
   if (name === "admin") renderAdmin();
   if (name === "home") renderSocial();
   window.scrollTo(0, 0);
@@ -295,25 +298,39 @@ function showView(name) {
 function go(name) {
   if (name === "home") location.hash = "#home";
   else if (name === "next-show") location.hash = "#next-show";
-  else if (name === "login") location.hash = "#login";
   else if (name === "admin") location.hash = "#admin";
   else showView(name);
 }
 function route() {
+  var params = new URLSearchParams(location.search);
+  if (params.get("page") === "next-show") { showView("next-show"); return; }
   var hash = location.hash || "#home";
   if (hash === "#next-show") showView("next-show");
-  else if (hash === "#login") showView("login");
   else if (hash === "#admin") {
     if (sessionStorage.getItem("rjbravo_admin") === "yes") showView("admin");
-    else showView("login");
+    else openLogin();
   } else showView("home");
+}
+function openLogin() {
+  var m = document.getElementById("loginModal");
+  if (m) { m.hidden = false; }
+  var pin = document.getElementById("pinInput");
+  if (pin) setTimeout(function () { pin.focus(); }, 50);
+}
+function closeLogin() {
+  var m = document.getElementById("loginModal");
+  if (m) m.hidden = true;
+  var pin = document.getElementById("pinInput");
+  if (pin) pin.value = "";
+  var err = document.getElementById("loginError");
+  if (err) err.hidden = true;
 }
 
 var SOCIAL_ICONS = {
-  instagram: '<svg viewBox="0 0 24 24"><path d="M12 2.2c3.2 0 3.6 0 4.9.1 3.3.1 4.8 1.7 4.9 4.9.1 1.3.1 1.6.1 4.8s0 3.6-.1 4.8c-.1 3.2-1.7 4.8-4.9 4.9-1.3.1-1.6.1-4.9.1s-3.6 0-4.9-.1c-3.3-.1-4.8-1.7-4.9-4.9-.1-1.3-.1-1.6-.1-4.8s0-3.6.1-4.8C2.3 4 3.9 2.4 7.1 2.3 8.4 2.2 8.8 2.2 12 2.2zm0 3.6a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4zm0 10.2a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.4-10.5a1.4 1.4 0 1 0 0 2.9 1.4 1.4 0 0 0 0-2.9z"/></svg>',
-  gmail: '<svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>',
-  facebook: '<svg viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.4 2.9h-2.4v7A10 10 0 0 0 22 12z"/></svg>',
-  youtube: '<svg viewBox="0 0 24 24"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.6 15.6V8.4L15.8 12l-6.2 3.6z"/></svg>'
+  instagram: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="igGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#feda75"/><stop offset="0.25" stop-color="#fa7e1e"/><stop offset="0.5" stop-color="#d62976"/><stop offset="0.75" stop-color="#962fbf"/><stop offset="1" stop-color="#4f5bd5"/></linearGradient></defs><rect x="2" y="2" width="20" height="20" rx="5.5" fill="url(#igGrad)"/><rect x="5.6" y="5.6" width="12.8" height="12.8" rx="3.8" fill="none" stroke="#ffffff" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="#ffffff" stroke-width="1.8"/><circle cx="17" cy="7" r="1.2" fill="#ffffff"/></svg>',
+  gmail: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="gmailClip"><rect x="2" y="5" width="20" height="14" rx="2"/></clipPath></defs><g clip-path="url(#gmailClip)"><rect x="2" y="5" width="20" height="14" fill="#ffffff"/><path fill="#fbbc04" d="M2 19 L12 13 L22 19 L22 19 L2 19 Z"/><path fill="#4285f4" d="M2 5 L12 13 L2 19 Z"/><path fill="#34a853" d="M22 5 L12 13 L22 19 Z"/><path fill="#ea4335" d="M2 5 L12 13 L22 5 L22 5 L2 5 Z"/><path fill="none" stroke="#dadce0" stroke-width="0.6" d="M3 5.5h18v13H3z"/></g></svg>',
+  facebook: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1877f2"/><path fill="#ffffff" d="M13.5 21v-6.2h2.1l0.3-2.4h-2.4V10.9c0-0.7 0.3-1.2 1.2-1.2h1.3V7.5c-0.3 0-1.1-0.1-2-0.1-2 0-3.3 1.2-3.3 3.4v1.6H8.6v2.4h2.1V21z"/></svg>',
+  youtube: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="4" fill="#ff0000"/><path fill="#ffffff" d="M10 9.2v5.6L15.5 12z"/></svg>'
 };
 function socialUrl(key, value) {
   if (!value) return "";
@@ -327,24 +344,19 @@ function socialUrl(key, value) {
 function renderSocial() {
   var settings = getSettings();
   var row = document.getElementById("socialRow");
-  var hint = document.getElementById("socialHint");
-  var names = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube", gmail: "Gmail" };
+  if (!row) return;
+  var order = ["instagram", "gmail", "facebook", "youtube"];
+  var names = { instagram: "Instagram", gmail: "Gmail", facebook: "Facebook", youtube: "YouTube" };
   var html = "";
-  var count = 0;
-  Object.keys(names).forEach(function (key) {
+  order.forEach(function (key) {
     var val = settings.social[key];
     if (!val) return;
-    count++;
-    html += '<a href="' + esc(socialUrl(key, val)) + '" target="_blank" rel="noopener" aria-label="' + names[key] + '">' + SOCIAL_ICONS[key] + "</a>";
+    html += '<a class="social-item" href="' + esc(socialUrl(key, val)) + '" target="_blank" rel="noopener" aria-label="' + names[key] + '">' + SOCIAL_ICONS[key] + "<span>" + names[key] + "</span></a>";
   });
   row.innerHTML = html;
-  if (hint) hint.hidden = count > 0;
-  var line = document.getElementById("eventLine");
-  if (line) {
-    line.textContent = settings.eventName + (settings.eventDate ? " - " + formatDate(settings.eventDate) : " - Live Song Request");
-  }
+  var block = document.getElementById("socialBlock");
+  if (block) block.hidden = !html;
 }
-
 function renderShows() {
   var shows = getShows().slice().sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
   var list = document.getElementById("showList");
@@ -358,7 +370,10 @@ function renderShows() {
   if (empty) empty.hidden = true;
   list.innerHTML = shows.map(function (s) {
     var past = isPastShow(s);
-    return '<div class="show-row"><div><div class="date">' + esc(formatDate(s.date)) + '</div><div class="place">' + esc(s.place) + '</div></div><div><strong>' + esc(formatTime(s.time)) + '</strong> ' + (past ? '<span class="chip done">Ho gaya</span>' : '<span class="chip">Upcoming</span>') + '</div></div>';
+    var pill = past
+      ? '<span class="show-done-pill">Ho gaya</span>'
+      : '<span class="show-time-pill">' + esc(formatTime(s.time)) + "</span>";
+    return '<div class="show-row"><div><div class="show-date">' + esc(formatDateLong(s.date)) + '</div><div class="show-place">' + esc(s.place) + "</div></div><div>" + pill + "</div></div>";
   }).join("");
 }
 
@@ -367,29 +382,50 @@ function renderAdmin() {
   var queued = reqs.filter(function (r) { return r.status === "queued"; }).length;
   var played = reqs.filter(function (r) { return r.status === "played"; }).length;
   var hot = reqs.filter(function (r) { return r.functionTiming === "Is saal"; }).length;
-  document.getElementById("countTotal").textContent = reqs.length;
-  document.getElementById("countQueued").textContent = queued;
-  document.getElementById("countPlayed").textContent = played;
-  document.getElementById("countHot").textContent = hot;
+  var setText = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+  setText("countTotal", reqs.length);
+  setText("countQueued", queued);
+  setText("countPlayed", played);
+  setText("countHot", hot);
+  setText("tabLiveBadge", queued);
+  setText("tabLeadsBadge", hot);
+  var liveBadge = document.getElementById("tabLiveBadge");
+  if (liveBadge) liveBadge.hidden = queued === 0;
+  var hotBadge = document.getElementById("tabLeadsBadge");
+  if (hotBadge) hotBadge.hidden = hot === 0;
 
   var qList = document.getElementById("queueList");
-  var live = reqs.filter(function (r) { return r.status === "queued"; });
-  document.getElementById("noQueue").hidden = live.length > 0;
-  qList.innerHTML = live.map(function (r) {
-    return '<div class="queue-item"><div class="row-top"><strong>#' + r.queueNo + ' ' + esc(r.name) + '</strong><span>' + esc(r.phone) + '</span></div><div class="song">' + esc(r.song) + '</div><div>' + esc(r.functionTiming) + ' function</div><div class="actions"><button class="small-btn" data-play="' + r.id + '">Baj gaya</button><button class="small-btn" data-skip="' + r.id + '">Skip</button><button class="small-btn" data-del-req="' + r.id + '">Delete</button></div></div>';
-  }).join("");
-
+  var live = reqs.filter(function (r) {
+    if (queueFilter === "queued") return r.status === "queued";
+    if (queueFilter === "played") return r.status === "played";
+    if (queueFilter === "skipped") return r.status === "skipped";
+    return true;
+  });
+  var noQ = document.getElementById("noQueue");
+  if (noQ) noQ.hidden = live.length > 0;
+  if (qList) {
+    qList.innerHTML = live.map(function (r) {
+      var when = r.createdAt ? new Date(r.createdAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";
+      return '<div class="queue-item"><div class="queue-top"><div class="queue-no-circle">#' + (r.queueNo || 0) + '</div><div><p class="queue-song">' + esc(r.song) + "</p>" +
+        '<p class="queue-meta">' + esc(r.name) + " - " + esc(r.phone) + (when ? " - " + esc(when) : "") + "</p>" +
+        (r.functionTiming === "Is saal" ? '<span class="hot-pill">HOT</span>' : "") +
+        '</div></div><div class="actions"><button class="btn-small red" type="button" data-play="' + r.id + '">Baj gaya</button>' +
+        '<button class="btn-small" type="button" data-skip="' + r.id + '">Skip</button>' +
+        '<button class="btn-small" type="button" data-del-req="' + r.id + '">Delete</button></div></div>';
+    }).join("");
+  }
   renderLeads();
   renderAdminShows();
   renderBookings();
   renderSettingsForm();
   renderNextShowLink();
 }
-
 function renderLeads() {
   var reqs = getRequests().slice().reverse();
-  var q = (document.getElementById("leadSearch").value || "").toLowerCase();
-  var f = document.getElementById("leadFilter").value;
+  var searchEl = document.getElementById("leadSearch");
+  var filterEl = document.getElementById("leadFilter");
+  var q = (searchEl && searchEl.value || "").toLowerCase();
+  var f = filterEl ? filterEl.value : "all";
   var filtered = reqs.filter(function (r) {
     if (f === "hot" && r.functionTiming !== "Is saal") return false;
     if (f === "next" && r.functionTiming !== "Agle saal") return false;
@@ -398,82 +434,91 @@ function renderLeads() {
     return true;
   });
   var settings = getSettings();
-  document.getElementById("noLeads").hidden = filtered.length > 0;
-  document.getElementById("leadList").innerHTML = filtered.map(function (r) {
+  var noEl = document.getElementById("noLeads");
+  if (noEl) noEl.hidden = filtered.length > 0;
+  var list = document.getElementById("leadList");
+  if (!list) return;
+  list.innerHTML = filtered.map(function (r) {
     var msg = r.functionTiming === "Is saal" ? settings.waHotMsg : settings.waMsg;
     var wa = "https://wa.me/91" + r.phone + "?text=" + encodeURIComponent(msg + " Aapka gaana: " + r.song);
-    return '<div class="lead-item"><div class="row-top"><strong>' + esc(r.name) + '</strong><span>' + esc(r.phone) + '</span></div><div>Gaana: ' + esc(r.song) + '</div><div>Function: ' + esc(r.functionTiming) + ' ' + (r.functionTiming === "Is saal" ? '<span class="chip hot">Hot Lead</span>' : "") + '</div><div class="actions"><a class="small-btn" href="' + wa + '" target="_blank" rel="noopener">WhatsApp karo</a><button class="small-btn" data-del-req="' + r.id + '">Delete</button></div></div>';
+    return '<div class="lead-item"><div class="queue-top"><div><p class="queue-song">' + esc(r.name) + "</p>" +
+      '<p class="queue-meta">' + esc(r.phone) + " - " + esc(r.song) + "</p>" +
+      '<p class="queue-meta">Function: ' + esc(r.functionTiming) + " " + (r.functionTiming === "Is saal" ? '<span class="hot-pill">HOT</span>' : "") + "</p>" +
+      '</div></div><div class="actions"><a class="btn-small green" href="' + wa + '" target="_blank" rel="noopener">WhatsApp karo</a>' +
+      '<button class="btn-small" type="button" data-del-req="' + r.id + '">Delete</button></div></div>';
   }).join("");
 }
-
 function renderAdminShows() {
   var shows = getShows().slice().sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
   var list = document.getElementById("adminShowList");
   if (!list) return;
   list.innerHTML = shows.map(function (s) {
     var past = isPastShow(s);
-    return '<div class="show-row"><div><div class="date">' + esc(formatDate(s.date)) + '</div><div class="place">' + esc(s.place) + '</div></div><div><strong>' + esc(formatTime(s.time)) + '</strong> ' + (past ? '<span class="chip done">Ho gaya</span>' : "") + '</div><div class="actions"><button class="small-btn" data-edit-show="' + s.id + '">Edit</button><button class="small-btn" data-del-show="' + s.id + '">Delete</button></div></div>';
+    var pill = past ? '<span class="show-done-pill">Ho gaya</span>' : '<span class="show-time-pill">' + esc(formatTime(s.time)) + "</span>";
+    return '<div class="show-row"><div><div class="show-date">' + esc(formatDateLong(s.date)) + '</div><div class="show-place">' + esc(s.place) + "</div></div><div>" + pill + '</div><div class="actions"><button class="btn-small" type="button" data-edit-show="' + s.id + '">Edit</button><button class="btn-small" type="button" data-del-show="' + s.id + '">Delete</button></div></div>';
   }).join("");
 }
-
 function renderBookings() {
   var list = getBookings().slice().reverse();
-  document.getElementById("noBookings").hidden = list.length > 0;
-  document.getElementById("bookingList").innerHTML = list.map(function (b) {
+  var noEl = document.getElementById("noBookings");
+  if (noEl) noEl.hidden = list.length > 0;
+  var el = document.getElementById("bookingList");
+  if (!el) return;
+  el.innerHTML = list.map(function (b) {
     var wa = "https://wa.me/91" + b.phone + "?text=" + encodeURIComponent("Namaste " + b.name + ", aapki booking enquiry mil gayi. Event date: " + b.date + ", City: " + b.city);
-    return '<div class="lead-item"><div class="row-top"><strong>' + esc(b.name) + '</strong><span>' + esc(b.phone) + '</span></div><div>Date: ' + esc(formatDate(b.date)) + ' - ' + esc(b.city) + '</div><div>' + esc(b.message || "") + '</div><div class="actions"><a class="small-btn" href="' + wa + '" target="_blank" rel="noopener">WhatsApp karo</a><button class="small-btn" data-del-book="' + b.id + '">Delete</button></div></div>';
+    return '<div class="lead-item"><p class="queue-song">' + esc(b.name) + "</p>" +
+      '<p class="queue-meta">' + esc(b.phone) + " - Date: " + esc(formatDateLong(b.date)) + " - " + esc(b.city) + "</p>" +
+      '<p class="queue-meta">' + esc(b.message || "") + '</p><div class="actions"><a class="btn-small green" href="' + wa + '" target="_blank" rel="noopener">WhatsApp karo</a>' +
+      '<button class="btn-small" type="button" data-del-book="' + b.id + '">Delete</button></div></div>';
   }).join("");
 }
-
 function renderNextShowLink() {
   var settings = getSettings();
-  var base = settings.shareLink || location.href.split("#")[0];
+  var base = settings.shareLink || location.href.split("#")[0].split("?")[0];
   var link = base.split("#")[0] + "#next-show";
   var el = document.getElementById("nextShowLinkText");
   if (el) el.textContent = link;
 }
-
 function renderSettingsForm() {
   var s = getSettings();
-  document.getElementById("setEventName").value = s.eventName;
-  document.getElementById("setEventDate").value = s.eventDate;
-  document.getElementById("setShareLink").value = s.shareLink;
-  document.getElementById("setInstagram").value = s.social.instagram;
-  document.getElementById("setGmail").value = s.social.gmail;
-  document.getElementById("setFacebook").value = s.social.facebook;
-  document.getElementById("setYoutube").value = s.social.youtube;
-  document.getElementById("setWaMsg").value = s.waMsg;
-  document.getElementById("setWaHotMsg").value = s.waHotMsg;
+  var setVal = function (id, v) { var el = document.getElementById(id); if (el) el.value = v; };
+  setVal("setEventName", s.eventName);
+  setVal("setEventDate", s.eventDate);
+  setVal("setShareLink", s.shareLink);
+  setVal("setInstagram", s.social.instagram);
+  setVal("setGmail", s.social.gmail);
+  setVal("setFacebook", s.social.facebook);
+  setVal("setYoutube", s.social.youtube);
+  setVal("setWaMsg", s.waMsg);
+  setVal("setWaHotMsg", s.waHotMsg);
   renderQR();
 }
-
+function qrText() {
+  var s = getSettings();
+  if (s.shareLink) return s.shareLink;
+  return location.href.split("#")[0].split("?")[0];
+}
 function renderQR() {
   var box = document.getElementById("qrBox");
-  var hint = document.getElementById("qrHint");
-  var s = getSettings();
+  if (!box) return;
+  var text = qrText();
   box.innerHTML = "";
-  if (!s.shareLink) {
-    if (hint) hint.textContent = "Share link bharo, QR yahan ban jayega.";
-    return;
-  }
+  var linkEl = document.getElementById("qrLinkText");
+  if (linkEl) linkEl.textContent = text;
   if (typeof QRCode === "undefined") {
-    if (hint) hint.textContent = "QR library load nahi hui. Link copy karke use karo: " + s.shareLink;
+    box.innerHTML = '<p class="qr-error">QR library nahi load hua, share link copy karke use karo.</p>';
     return;
   }
   try {
-    new QRCode(box, { text: s.shareLink, width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M });
-    if (hint) hint.textContent = "Ye QR print karke DJ console pe laga do.";
+    new QRCode(box, { text: text, width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M });
   } catch (e) {
-    if (hint) hint.textContent = "QR ban nahi paya. Link copy karke use karo.";
+    box.innerHTML = '<p class="qr-error">QR library nahi load hua, share link copy karke use karo.</p>';
   }
 }
-
 function downloadCSV() {
   var reqs = getRequests();
   var rows = [["Name", "WhatsApp", "Song", "Function Timing", "Queue No", "Status", "Date"]];
-  reqs.forEach(function (r) {
-    rows.push([r.name, r.phone, r.song, r.functionTiming, r.queueNo, r.status, r.createdAt || ""]);
-  });
+  reqs.forEach(function (r) { rows.push([r.name, r.phone, r.song, r.functionTiming, r.queueNo, r.status, r.createdAt || ""]); });
   var csv = rows.map(function (row) {
     return row.map(function (c) { return '"' + String(c == null ? "" : c).replace(/"/g, '""') + '"'; }).join(",");
   }).join("\n");
@@ -484,32 +529,35 @@ function downloadCSV() {
   a.click();
   URL.revokeObjectURL(a.href);
 }
-
-function tryLogin(pin) {
+async function tryLogin(pin) {
+  var errEl = document.getElementById("loginError");
   var lockUntil = parseInt(localStorage.getItem(LS.lock) || "0", 10);
   if (Date.now() < lockUntil) {
-    document.getElementById("loginError").hidden = false;
-    document.getElementById("loginError").textContent = "Login 10 minute ke liye lock hai. Thoda wait karo.";
+    if (errEl) { errEl.hidden = false; errEl.textContent = "Login 10 minute ke liye lock hai. Thoda wait karo."; }
     return;
   }
-  if (pin === getPin()) {
+  var hash = await sha256Hex(pin);
+  if (hash === getPinHash()) {
     localStorage.setItem(LS.fails, "0");
     sessionStorage.setItem("rjbravo_admin", "yes");
-    document.getElementById("loginError").hidden = true;
-    document.getElementById("pinInput").value = "";
+    if (errEl) errEl.hidden = true;
+    var pinEl = document.getElementById("pinInput");
+    if (pinEl) pinEl.value = "";
+    closeLogin();
     go("admin");
   } else {
     var fails = parseInt(localStorage.getItem(LS.fails) || "0", 10) + 1;
     localStorage.setItem(LS.fails, String(fails));
-    var err = document.getElementById("loginError");
-    if (fails >= 5) {
-      localStorage.setItem(LS.lock, String(Date.now() + 10 * 60 * 1000));
-      localStorage.setItem(LS.fails, "0");
-      err.textContent = "5 galat try. Login 10 minute ke liye lock ho gaya.";
-    } else {
-      err.textContent = "Galat PIN. Dobara try karo. (" + fails + "/5)";
+    if (errEl) {
+      if (fails >= 5) {
+        localStorage.setItem(LS.lock, String(Date.now() + 10 * 60 * 1000));
+        localStorage.setItem(LS.fails, "0");
+        errEl.textContent = "5 galat try. Login 10 minute ke liye lock ho gaya.";
+      } else {
+        errEl.textContent = "Galat PIN. Dobara try karo. (" + fails + "/5)";
+      }
+      errEl.hidden = false;
     }
-    err.hidden = false;
   }
 }
 
@@ -519,12 +567,18 @@ document.addEventListener("DOMContentLoaded", function () {
   setSyncStatus(false);
   connectMqtt();
   route();
-
   window.addEventListener("hashchange", route);
 
   document.querySelectorAll("[data-view]").forEach(function (btn) {
     btn.addEventListener("click", function () { go(btn.getAttribute("data-view")); });
   });
+  document.querySelectorAll("[data-open-login]").forEach(function (btn) {
+    btn.addEventListener("click", openLogin);
+  });
+  var loginClose = document.getElementById("loginClose");
+  if (loginClose) loginClose.addEventListener("click", closeLogin);
+  var loginOverlay = document.getElementById("loginModal");
+  if (loginOverlay) loginOverlay.addEventListener("click", function (e) { if (e.target === loginOverlay) closeLogin(); });
 
   document.querySelectorAll("#functionPills button").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -534,39 +588,48 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  document.getElementById("requestForm").addEventListener("submit", function (e) {
+  var requestForm = document.getElementById("requestForm");
+  if (requestForm) requestForm.addEventListener("submit", function (e) {
     e.preventDefault();
     var name = document.getElementById("guestName").value.trim();
     var phone = document.getElementById("guestPhone").value.replace(/\D/g, "");
     var song = document.getElementById("guestSong").value.trim();
     var err = document.getElementById("requestError");
     if (!name || !song || phone.length !== 10 || !selectedFunction) {
-      err.textContent = "Naam, 10 digit number, gaana aur function timing, sab bharo.";
-      err.hidden = false;
+      if (err) { err.textContent = "Naam, 10 digit number, gaana aur function timing, sab bharo."; err.hidden = false; }
       return;
     }
-    err.hidden = true;
+    if (err) err.hidden = true;
     var reqs = getRequests();
     var queueNo = reqs.reduce(function (m, r) { return Math.max(m, r.queueNo || 0); }, 0) + 1;
     var newReq = { id: uid(), name: name, phone: phone, song: song, functionTiming: selectedFunction, queueNo: queueNo, status: "queued", createdAt: new Date().toISOString() };
     reqs.push(newReq);
     writeJSON(LS.requests, reqs);
     publishRequest(newReq);
-    document.getElementById("successQueue").textContent = "#" + queueNo;
-    document.getElementById("successText").textContent = name + ", tumhara gaana '" + song + "' queue me hai.";
-    document.getElementById("successBox").hidden = false;
-    document.getElementById("requestForm").hidden = true;
+    var qEl = document.getElementById("successQueue");
+    if (qEl) qEl.textContent = "#" + queueNo;
+    var tEl = document.getElementById("successText");
+    if (tEl) tEl.textContent = name + ", tumhara gaana '" + song + "' queue me hai.";
+    var sBox = document.getElementById("successBox");
+    if (sBox) sBox.hidden = false;
+    requestForm.hidden = true;
   });
-
-  document.getElementById("anotherRequest").addEventListener("click", function () {
-    document.getElementById("requestForm").reset();
-    document.getElementById("requestForm").hidden = false;
-    document.getElementById("successBox").hidden = true;
+  var anotherBtn = document.getElementById("anotherRequest");
+  if (anotherBtn) anotherBtn.addEventListener("click", function () {
+    var f = document.getElementById("requestForm");
+    if (f) { f.reset(); f.hidden = false; }
+    var sBox = document.getElementById("successBox");
+    if (sBox) sBox.hidden = true;
     selectedFunction = "";
     document.querySelectorAll("#functionPills button").forEach(function (b) { b.classList.remove("selected"); });
   });
 
-  document.getElementById("bookingForm").addEventListener("submit", function (e) {
+  var bookingToggle = document.getElementById("bookingToggle");
+  var bookingForm = document.getElementById("bookingForm");
+  if (bookingToggle && bookingForm) bookingToggle.addEventListener("click", function () {
+    bookingForm.hidden = !bookingForm.hidden;
+  });
+  if (bookingForm) bookingForm.addEventListener("submit", function (e) {
     e.preventDefault();
     var name = document.getElementById("bookName").value.trim();
     var phone = document.getElementById("bookPhone").value.replace(/\D/g, "");
@@ -575,47 +638,63 @@ document.addEventListener("DOMContentLoaded", function () {
     var msg = document.getElementById("bookMsg").value.trim();
     var err = document.getElementById("bookingError");
     if (!name || phone.length !== 10 || !date || !city) {
-      err.textContent = "Naam, 10 digit number, event date aur city, sab bharo.";
-      err.hidden = false;
+      if (err) { err.textContent = "Naam, 10 digit number, event date aur city, sab bharo."; err.hidden = false; }
       return;
     }
-    err.hidden = true;
+    if (err) err.hidden = true;
     var list = getBookings();
     var newBooking = { id: uid(), name: name, phone: phone, date: date, city: city, message: msg, createdAt: new Date().toISOString() };
     list.push(newBooking);
     writeJSON(LS.bookings, list);
     publishBooking(newBooking);
-    document.getElementById("bookingOk").hidden = false;
+    var okEl = document.getElementById("bookingOk");
+    if (okEl) okEl.hidden = false;
     e.target.reset();
   });
 
-  document.getElementById("loginForm").addEventListener("submit", function (e) {
+  var loginForm = document.getElementById("loginForm");
+  if (loginForm) loginForm.addEventListener("submit", function (e) {
     e.preventDefault();
     tryLogin(document.getElementById("pinInput").value.trim());
   });
-  document.getElementById("pinInput").addEventListener("input", function (e) {
+  var pinInput = document.getElementById("pinInput");
+  if (pinInput) pinInput.addEventListener("input", function (e) {
     var v = e.target.value.replace(/\D/g, "").slice(0, 6);
     e.target.value = v;
     if (v.length === 6) tryLogin(v);
   });
 
-  document.getElementById("logoutBtn").addEventListener("click", function () {
+  var logoutBtn = document.getElementById("logoutBtn");
+  if (logoutBtn) logoutBtn.addEventListener("click", function () {
     sessionStorage.removeItem("rjbravo_admin");
     go("home");
   });
 
-  document.querySelectorAll(".tabs button").forEach(function (btn) {
+  document.querySelectorAll(".admin-tab").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      document.querySelectorAll(".tabs button").forEach(function (b) { b.classList.remove("active"); });
+      document.querySelectorAll(".admin-tab").forEach(function (b) { b.classList.remove("active"); });
       btn.classList.add("active");
       var tab = btn.getAttribute("data-tab");
-      document.querySelectorAll(".tab-panel").forEach(function (p) { p.hidden = true; });
-      document.getElementById("tab-" + tab).hidden = false;
+      document.querySelectorAll(".admin-tab-panel").forEach(function (p) { p.hidden = true; });
+      var panel = document.getElementById("tab-" + tab);
+      if (panel) panel.hidden = false;
+    });
+  });
+  var guestTab = document.getElementById("tabGuestPage");
+  if (guestTab) guestTab.addEventListener("click", function () { go("home"); });
+
+  document.querySelectorAll(".filter-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      queueFilter = btn.getAttribute("data-filter") || "all";
+      document.querySelectorAll(".filter-btn").forEach(function (b) { b.classList.remove("selected"); });
+      btn.classList.add("selected");
+      renderAdmin();
     });
   });
 
   document.addEventListener("click", function (e) {
     var t = e.target;
+    if (!t.getAttribute) return;
     var play = t.getAttribute("data-play");
     var skip = t.getAttribute("data-skip");
     var delReq = t.getAttribute("data-del-req");
@@ -638,8 +717,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (delShow) {
       writeJSON(LS.shows, getShows().filter(function (s) { return s.id !== delShow; }));
       publishDeleteShow(delShow);
-      renderAdmin();
-      renderShows();
+      renderAdmin(); renderShows();
     }
     if (delBook) {
       writeJSON(LS.bookings, getBookings().filter(function (b) { return b.id !== delBook; }));
@@ -654,31 +732,33 @@ document.addEventListener("DOMContentLoaded", function () {
         document.getElementById("showPlace").value = s.place;
         document.getElementById("showTime").value = s.time;
         document.getElementById("showSubmit").textContent = "Update Show";
-        document.getElementById("showCancel").hidden = false;
+        var cancelBtn = document.getElementById("showCancel");
+        if (cancelBtn) cancelBtn.hidden = false;
         document.getElementById("showDate").focus();
       }
     }
   });
 
-  document.getElementById("showForm").addEventListener("submit", function (e) {
+  var showForm = document.getElementById("showForm");
+  if (showForm) showForm.addEventListener("submit", function (e) {
     e.preventDefault();
     var date = document.getElementById("showDate").value;
     var place = document.getElementById("showPlace").value.trim();
     var time = document.getElementById("showTime").value;
     var err = document.getElementById("showError");
     if (!date || !place || !time) {
-      err.textContent = "Date, place aur time, teeno bharo.";
-      err.hidden = false;
+      if (err) { err.textContent = "Date, place aur time, teeno bharo."; err.hidden = false; }
       return;
     }
-    err.hidden = true;
+    if (err) err.hidden = true;
     var shows = getShows();
     var savedShow = null;
     if (editingShowId) {
       shows.forEach(function (s) { if (s.id === editingShowId) { s.date = date; s.place = place; s.time = time; savedShow = s; } });
       editingShowId = null;
       document.getElementById("showSubmit").textContent = "Add Show";
-      document.getElementById("showCancel").hidden = true;
+      var cancelBtn2 = document.getElementById("showCancel");
+      if (cancelBtn2) cancelBtn2.hidden = true;
     } else {
       savedShow = { id: uid(), date: date, place: place, time: time };
       shows.push(savedShow);
@@ -686,27 +766,33 @@ document.addEventListener("DOMContentLoaded", function () {
     writeJSON(LS.shows, shows);
     if (savedShow) publishShow(savedShow);
     e.target.reset();
-    renderAdmin();
-    renderShows();
+    renderAdmin(); renderShows();
   });
-  document.getElementById("showCancel").addEventListener("click", function () {
+  var showCancel = document.getElementById("showCancel");
+  if (showCancel) showCancel.addEventListener("click", function () {
     editingShowId = null;
-    document.getElementById("showForm").reset();
+    var f = document.getElementById("showForm");
+    if (f) f.reset();
     document.getElementById("showSubmit").textContent = "Add Show";
     this.hidden = true;
   });
 
-  document.getElementById("clearFinished").addEventListener("click", function () {
+  var clearBtn = document.getElementById("clearFinished");
+  if (clearBtn) clearBtn.addEventListener("click", function () {
     var removed = getRequests().filter(function (r) { return r.status !== "queued"; });
     writeJSON(LS.requests, getRequests().filter(function (r) { return r.status === "queued"; }));
     removed.forEach(function (r) { publishDeleteRequest(r.id); });
     renderAdmin();
   });
-  document.getElementById("leadSearch").addEventListener("input", renderLeads);
-  document.getElementById("leadFilter").addEventListener("change", renderLeads);
-  document.getElementById("csvBtn").addEventListener("click", downloadCSV);
+  var leadSearch = document.getElementById("leadSearch");
+  if (leadSearch) leadSearch.addEventListener("input", renderLeads);
+  var leadFilter = document.getElementById("leadFilter");
+  if (leadFilter) leadFilter.addEventListener("change", renderLeads);
+  var csvBtn = document.getElementById("csvBtn");
+  if (csvBtn) csvBtn.addEventListener("click", downloadCSV);
 
-  document.getElementById("saveSettings").addEventListener("click", function () {
+  var saveBtn = document.getElementById("saveSettings");
+  if (saveBtn) saveBtn.addEventListener("click", function () {
     var s = {
       eventName: document.getElementById("setEventName").value.trim() || DEFAULT_SETTINGS.eventName,
       eventDate: document.getElementById("setEventDate").value,
@@ -722,34 +808,37 @@ document.addEventListener("DOMContentLoaded", function () {
     };
     writeJSON(LS.settings, s);
     publishSettings(s);
-    document.getElementById("settingsOk").hidden = false;
-    renderSocial();
-    renderQR();
-    renderNextShowLink();
+    var okEl = document.getElementById("settingsOk");
+    if (okEl) okEl.hidden = false;
+    renderSocial(); renderQR(); renderNextShowLink();
   });
 
-  document.getElementById("copyShareLink").addEventListener("click", function () {
-    var v = document.getElementById("setShareLink").value.trim();
+  var copyShare = document.getElementById("copyShareLink");
+  if (copyShare) copyShare.addEventListener("click", function () {
+    var v = document.getElementById("setShareLink").value.trim() || qrText();
     if (v && navigator.clipboard) navigator.clipboard.writeText(v);
   });
-  document.getElementById("copyNextShow").addEventListener("click", function () {
+  var copyNext = document.getElementById("copyNextShow");
+  if (copyNext) copyNext.addEventListener("click", function () {
     var link = document.getElementById("nextShowLinkText").textContent;
     if (link && navigator.clipboard) navigator.clipboard.writeText(link);
   });
 
-  document.getElementById("changePinBtn").addEventListener("click", function () {
+  var changePinBtn = document.getElementById("changePinBtn");
+  if (changePinBtn) changePinBtn.addEventListener("click", async function () {
     var oldPin = document.getElementById("oldPin").value.trim();
     var newPin = document.getElementById("newPin").value.trim();
     var confirmPin = document.getElementById("confirmPin").value.trim();
     var err = document.getElementById("pinError");
     var ok = document.getElementById("pinOk");
-    err.hidden = true;
-    ok.hidden = true;
-    if (oldPin !== getPin()) { err.textContent = "Current PIN galat hai."; err.hidden = false; return; }
-    if (!/^\d{6}$/.test(newPin)) { err.textContent = "New PIN 6 digit ka hona chahiye."; err.hidden = false; return; }
-    if (newPin !== confirmPin) { err.textContent = "New PIN dobara same nahi hai."; err.hidden = false; return; }
-    localStorage.setItem(LS.pin, newPin);
-    ok.hidden = false;
+    if (err) err.hidden = true;
+    if (ok) ok.hidden = true;
+    var oldHash = await sha256Hex(oldPin);
+    if (oldHash !== getPinHash()) { if (err) { err.textContent = "Current PIN galat hai."; err.hidden = false; } return; }
+    if (!/^\d{4,6}$/.test(newPin)) { if (err) { err.textContent = "New PIN 4 se 6 digit ka hona chahiye."; err.hidden = false; } return; }
+    if (newPin !== confirmPin) { if (err) { err.textContent = "New PIN dobara same nahi hai."; err.hidden = false; } return; }
+    localStorage.setItem(LS.pinHash, await sha256Hex(newPin));
+    if (ok) ok.hidden = false;
     document.getElementById("oldPin").value = "";
     document.getElementById("newPin").value = "";
     document.getElementById("confirmPin").value = "";
