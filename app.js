@@ -1,4 +1,4 @@
-// RJ BRAVO, static version. Data lives in localStorage on this device only.
+// RJ BRAVO, static version. Live sync over free public MQTT, localStorage is the offline fallback.
 var LS = {
   requests: "rjbravo_requests",
   shows: "rjbravo_shows",
@@ -17,6 +17,207 @@ var DEFAULT_SETTINGS = {
   waMsg: "Namaste, kal raat maza aaya? Ye rahi party ki videos. Instagram pe follow karo RJ Bravo.",
   waHotMsg: "Namaste, shaadi season aa raha hai, dates book ho rahi hain. Apni date lock karo, RJ Bravo."
 };
+
+// Live sync over free public MQTT, HiveMQ broker, no account and no key.
+// Broker: wss://broker.hivemq.com:8884/mqtt
+// Topic root: rjbravo-djbravo-sidhanta
+// If the broker or CDN is unreachable, the site keeps working with localStorage only.
+var MQTT_URL = "wss://broker.hivemq.com:8884/mqtt";
+var MQTT_ROOT = "rjbravo-djbravo-sidhanta";
+var mqttClient = null;
+var mqttConnected = false;
+var mqttSeen = {};
+var mqttInitialDone = false;
+var mqttInitialTimer = null;
+
+function setSyncStatus(online) {
+  mqttConnected = !!online;
+  ["syncStatusGuest", "syncStatusAdmin"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = online ? "Live" : "Offline";
+    el.className = "sync-pill " + (online ? "sync-live" : "sync-offline");
+  });
+}
+function mqttPublish(topic, obj) {
+  if (!mqttClient || !mqttConnected) return;
+  try {
+    mqttClient.publish(topic, obj === null ? "" : JSON.stringify(obj), { retain: true, qos: 1 });
+  } catch (e) {}
+}
+function toMqttRequest(r) {
+  return { id: r.id, name: r.name, number: r.phone, song: r.song, function: r.functionTiming, status: r.status, queueNumber: r.queueNo, createdAt: r.createdAt, event: getSettings().eventName };
+}
+function fromMqttRequest(m) {
+  return { id: m.id, name: m.name, phone: m.number || m.phone || "", song: m.song || "", functionTiming: m.function || m.functionTiming || "", queueNo: m.queueNumber || m.queueNo || 0, status: m.status || "queued", createdAt: m.createdAt || new Date().toISOString() };
+}
+function toMqttBooking(b) {
+  return { id: b.id, name: b.name, number: b.phone, date: b.date, city: b.city, message: b.message || "", createdAt: b.createdAt };
+}
+function fromMqttBooking(m) {
+  return { id: m.id, name: m.name, phone: m.number || m.phone || "", date: m.date || "", city: m.city || "", message: m.message || "", createdAt: m.createdAt || new Date().toISOString() };
+}
+function publishRequest(r) { mqttPublish(MQTT_ROOT + "/requests/" + r.id, toMqttRequest(r)); }
+function publishDeleteRequest(id) { mqttPublish(MQTT_ROOT + "/requests/" + id, null); }
+function publishShow(sh) { mqttPublish(MQTT_ROOT + "/shows/" + sh.id, { id: sh.id, date: sh.date, place: sh.place, time: sh.time }); }
+function publishDeleteShow(id) { mqttPublish(MQTT_ROOT + "/shows/" + id, null); }
+function publishBooking(b) { mqttPublish(MQTT_ROOT + "/bookings/" + b.id, toMqttBooking(b)); }
+function publishDeleteBooking(id) { mqttPublish(MQTT_ROOT + "/bookings/" + id, null); }
+function publishSettings(settings) { mqttPublish(MQTT_ROOT + "/settings", settings || getSettings()); }
+function rerenderFromSync() {
+  renderSocial();
+  renderShows();
+  var adminView = document.getElementById("view-admin");
+  if (adminView && !adminView.hidden) renderAdmin();
+}
+function upsertRequest(m) {
+  var item = fromMqttRequest(m);
+  if (!item.id) return false;
+  var list = getRequests();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === item.id) {
+      if (JSON.stringify(list[i]) === JSON.stringify(item)) return false;
+      list[i] = item;
+      writeJSON(LS.requests, list);
+      return true;
+    }
+  }
+  list.push(item);
+  writeJSON(LS.requests, list);
+  return true;
+}
+function upsertShow(m) {
+  if (!m.id) return false;
+  var item = { id: m.id, date: m.date || "", place: m.place || "", time: m.time || "" };
+  var list = getShows();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === item.id) {
+      if (JSON.stringify(list[i]) === JSON.stringify(item)) return false;
+      list[i] = item;
+      writeJSON(LS.shows, list);
+      return true;
+    }
+  }
+  list.push(item);
+  writeJSON(LS.shows, list);
+  return true;
+}
+function upsertBooking(m) {
+  var item = fromMqttBooking(m);
+  if (!item.id) return false;
+  var list = getBookings();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === item.id) {
+      if (JSON.stringify(list[i]) === JSON.stringify(item)) return false;
+      list[i] = item;
+      writeJSON(LS.bookings, list);
+      return true;
+    }
+  }
+  list.push(item);
+  writeJSON(LS.bookings, list);
+  return true;
+}
+function applyRemoteSettings(m) {
+  if (!m || typeof m !== "object") return false;
+  var s = {
+    eventName: m.eventName || DEFAULT_SETTINGS.eventName,
+    eventDate: m.eventDate || "",
+    shareLink: m.shareLink || "",
+    social: {
+      instagram: (m.social && m.social.instagram) || "",
+      gmail: (m.social && m.social.gmail) || "",
+      facebook: (m.social && m.social.facebook) || "",
+      youtube: (m.social && m.social.youtube) || ""
+    },
+    waMsg: m.waMsg || DEFAULT_SETTINGS.waMsg,
+    waHotMsg: m.waHotMsg || DEFAULT_SETTINGS.waHotMsg
+  };
+  var old = JSON.stringify(getSettings());
+  if (old === JSON.stringify(s)) return false;
+  writeJSON(LS.settings, s);
+  return true;
+}
+function handleMqttMessage(topic, payload) {
+  var text = payload ? payload.toString() : "";
+  var changed = false;
+  try {
+    if (topic === MQTT_ROOT + "/settings") {
+      mqttSeen["settings"] = true;
+      if (!text) return;
+      changed = applyRemoteSettings(JSON.parse(text));
+    } else if (topic.indexOf(MQTT_ROOT + "/requests/") === 0) {
+      var reqId = topic.slice((MQTT_ROOT + "/requests/").length);
+      mqttSeen["requests:" + reqId] = true;
+      if (!text) {
+        var before = getRequests().length;
+        writeJSON(LS.requests, getRequests().filter(function (r) { return r.id !== reqId; }));
+        changed = getRequests().length !== before;
+      } else {
+        changed = upsertRequest(JSON.parse(text));
+      }
+    } else if (topic.indexOf(MQTT_ROOT + "/shows/") === 0) {
+      var showId = topic.slice((MQTT_ROOT + "/shows/").length);
+      mqttSeen["shows:" + showId] = true;
+      if (!text) {
+        var b2 = getShows().length;
+        writeJSON(LS.shows, getShows().filter(function (sh) { return sh.id !== showId; }));
+        changed = getShows().length !== b2;
+      } else {
+        changed = upsertShow(JSON.parse(text));
+      }
+    } else if (topic.indexOf(MQTT_ROOT + "/bookings/") === 0) {
+      var bookId = topic.slice((MQTT_ROOT + "/bookings/").length);
+      mqttSeen["bookings:" + bookId] = true;
+      if (!text) {
+        var b3 = getBookings().length;
+        writeJSON(LS.bookings, getBookings().filter(function (b) { return b.id !== bookId; }));
+        changed = getBookings().length !== b3;
+      } else {
+        changed = upsertBooking(JSON.parse(text));
+      }
+    } else {
+      return;
+    }
+  } catch (e) { return; }
+  if (changed) rerenderFromSync();
+}
+function publishLocalMissing() {
+  getRequests().forEach(function (r) { if (!mqttSeen["requests:" + r.id]) publishRequest(r); });
+  getShows().forEach(function (sh) { if (!mqttSeen["shows:" + sh.id]) publishShow(sh); });
+  getBookings().forEach(function (b) { if (!mqttSeen["bookings:" + b.id]) publishBooking(b); });
+  if (!mqttSeen["settings"] && localStorage.getItem(LS.settings)) publishSettings();
+  mqttInitialDone = true;
+}
+function connectMqtt() {
+  setSyncStatus(false);
+  if (typeof mqtt === "undefined") return;
+  try {
+    mqttClient = mqtt.connect(MQTT_URL, {
+      clientId: "rjbravo-" + Math.random().toString(36).slice(2, 8),
+      clean: true,
+      reconnectPeriod: 5000,
+      connectTimeout: 10000
+    });
+  } catch (e) {
+    setSyncStatus(false);
+    return;
+  }
+  mqttClient.on("connect", function () {
+    setSyncStatus(true);
+    mqttSeen = {};
+    mqttInitialDone = false;
+    try { mqttClient.subscribe(MQTT_ROOT + "/#", { qos: 1 }); } catch (e) {}
+    if (mqttInitialTimer) clearTimeout(mqttInitialTimer);
+    mqttInitialTimer = setTimeout(publishLocalMissing, 2000);
+  });
+  mqttClient.on("reconnect", function () { setSyncStatus(false); });
+  mqttClient.on("offline", function () { setSyncStatus(false); });
+  mqttClient.on("close", function () { setSyncStatus(false); });
+  mqttClient.on("error", function () { setSyncStatus(false); });
+  mqttClient.on("message", function (topic, payload) { handleMqttMessage(topic, payload); });
+}
+
 
 function readJSON(key, fallback) {
   try {
@@ -315,6 +516,8 @@ function tryLogin(pin) {
 document.addEventListener("DOMContentLoaded", function () {
   renderSocial();
   renderShows();
+  setSyncStatus(false);
+  connectMqtt();
   route();
 
   window.addEventListener("hashchange", route);
@@ -344,9 +547,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     err.hidden = true;
     var reqs = getRequests();
-    var queueNo = reqs.length + 1;
-    reqs.push({ id: uid(), name: name, phone: phone, song: song, functionTiming: selectedFunction, queueNo: queueNo, status: "queued", createdAt: new Date().toISOString() });
+    var queueNo = reqs.reduce(function (m, r) { return Math.max(m, r.queueNo || 0); }, 0) + 1;
+    var newReq = { id: uid(), name: name, phone: phone, song: song, functionTiming: selectedFunction, queueNo: queueNo, status: "queued", createdAt: new Date().toISOString() };
+    reqs.push(newReq);
     writeJSON(LS.requests, reqs);
+    publishRequest(newReq);
     document.getElementById("successQueue").textContent = "#" + queueNo;
     document.getElementById("successText").textContent = name + ", tumhara gaana '" + song + "' queue me hai.";
     document.getElementById("successBox").hidden = false;
@@ -376,8 +581,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     err.hidden = true;
     var list = getBookings();
-    list.push({ id: uid(), name: name, phone: phone, date: date, city: city, message: msg, createdAt: new Date().toISOString() });
+    var newBooking = { id: uid(), name: name, phone: phone, date: date, city: city, message: msg, createdAt: new Date().toISOString() };
+    list.push(newBooking);
     writeJSON(LS.bookings, list);
+    publishBooking(newBooking);
     document.getElementById("bookingOk").hidden = false;
     e.target.reset();
   });
@@ -417,21 +624,26 @@ document.addEventListener("DOMContentLoaded", function () {
     var delBook = t.getAttribute("data-del-book");
     if (play || skip) {
       var reqs = getRequests();
-      reqs.forEach(function (r) { if (r.id === (play || skip)) r.status = play ? "played" : "skipped"; });
+      var changedReq = null;
+      reqs.forEach(function (r) { if (r.id === (play || skip)) { r.status = play ? "played" : "skipped"; changedReq = r; } });
       writeJSON(LS.requests, reqs);
+      if (changedReq) publishRequest(changedReq);
       renderAdmin();
     }
     if (delReq) {
       writeJSON(LS.requests, getRequests().filter(function (r) { return r.id !== delReq; }));
+      publishDeleteRequest(delReq);
       renderAdmin();
     }
     if (delShow) {
       writeJSON(LS.shows, getShows().filter(function (s) { return s.id !== delShow; }));
+      publishDeleteShow(delShow);
       renderAdmin();
       renderShows();
     }
     if (delBook) {
       writeJSON(LS.bookings, getBookings().filter(function (b) { return b.id !== delBook; }));
+      publishDeleteBooking(delBook);
       renderAdmin();
     }
     if (editShow) {
@@ -461,15 +673,18 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     err.hidden = true;
     var shows = getShows();
+    var savedShow = null;
     if (editingShowId) {
-      shows.forEach(function (s) { if (s.id === editingShowId) { s.date = date; s.place = place; s.time = time; } });
+      shows.forEach(function (s) { if (s.id === editingShowId) { s.date = date; s.place = place; s.time = time; savedShow = s; } });
       editingShowId = null;
       document.getElementById("showSubmit").textContent = "Add Show";
       document.getElementById("showCancel").hidden = true;
     } else {
-      shows.push({ id: uid(), date: date, place: place, time: time });
+      savedShow = { id: uid(), date: date, place: place, time: time };
+      shows.push(savedShow);
     }
     writeJSON(LS.shows, shows);
+    if (savedShow) publishShow(savedShow);
     e.target.reset();
     renderAdmin();
     renderShows();
@@ -482,7 +697,9 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   document.getElementById("clearFinished").addEventListener("click", function () {
+    var removed = getRequests().filter(function (r) { return r.status !== "queued"; });
     writeJSON(LS.requests, getRequests().filter(function (r) { return r.status === "queued"; }));
+    removed.forEach(function (r) { publishDeleteRequest(r.id); });
     renderAdmin();
   });
   document.getElementById("leadSearch").addEventListener("input", renderLeads);
@@ -504,6 +721,7 @@ document.addEventListener("DOMContentLoaded", function () {
       waHotMsg: document.getElementById("setWaHotMsg").value.trim() || DEFAULT_SETTINGS.waHotMsg
     };
     writeJSON(LS.settings, s);
+    publishSettings(s);
     document.getElementById("settingsOk").hidden = false;
     renderSocial();
     renderQR();

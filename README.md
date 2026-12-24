@@ -1,6 +1,6 @@
 # RJ BRAVO - DJ Song Request Website
 
-A standalone, static, Vercel-ready website for RJ Bravo. No build step, no backend, no database.
+A standalone, static, Vercel-ready website for RJ Bravo. No build step, no backend server, no signup. Live sync uses a free public MQTT broker.
 
 ## What it does
 
@@ -9,6 +9,14 @@ A standalone, static, Vercel-ready website for RJ Bravo. No build step, no backe
 - DJ Login: 6 digit PIN. Default PIN is 235889. Enter it and the admin panel opens directly. Change the PIN in QR + Settings.
 - Admin panel: Live Queue (Played, Skip, Delete, counts), Leads (all contacts, Hot Leads filter for Is saal, search, CSV download, WhatsApp button with a ready message), Next Show (add, edit, delete), Bookings (guest booking enquiries, admin list with delete), QR + Settings (event name and date, share link, QR code, social links editor, WhatsApp message templates).
 - Social links: Instagram, Gmail, Facebook and YouTube logos on the guest home page. They are blank by default. Add them in admin, QR + Settings, Social Links.
+
+
+## Live Sync
+
+- Guest requests, Next Show updates, bookings and settings sync instantly across devices through the public HiveMQ MQTT broker over secure WebSocket. Broker: wss://broker.hivemq.com:8884/mqtt. No account and no key needed.
+- The site loads mqtt.js from https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js. If the CDN or broker is unreachable, the site still works with localStorage only, and the sync pill shows Offline. When MQTT is connected, the pill shows Live.
+- Topic root: rjbravo-djbravo-sidhanta. Subtopics: requests/<requestId>, shows/<showId>, bookings/<bookingId>, settings. All messages are retained, so a newly opened device receives past data. Deletes publish an empty retained message to that topic.
+- Privacy note: this uses a public MQTT broker, so data on the topic is not private. Anyone who knows the topic could read it. WhatsApp numbers should be treated as shared with the DJ only in the Muse hosted version. For a private database, Supabase or Firebase would be needed later, with a signup.
 
 ## Design
 
@@ -41,7 +49,7 @@ Push this folder to GitHub, import the repo in Vercel, and deploy with the defau
 
 ## Important note about data storage
 
-This static version stores all data in localStorage, on each device only. That means a song request made on a guest phone will not automatically appear on a different DJ phone, and a show added on one device will not appear on another device, unless that same device is used. There is no backend database in this version, so it cannot sync between devices. The Muse hosted version used a shared database, this static version does not. For live sync across phones, a backend database would be needed, and that is not included here.
+This static version stores all data in localStorage as a fallback, on each device. When the MQTT broker is reachable, requests, shows, bookings and settings sync instantly across devices, so a song request made on a guest phone appears on the DJ phone without a page refresh, and a show added in admin appears on the guest Next Show page. If the broker or CDN is unreachable, the site keeps working with localStorage only on that device, and the sync pill shows Offline. The Muse hosted version used a shared database, this static version uses the public MQTT broker instead.
 
 ## Admin PIN note
 
